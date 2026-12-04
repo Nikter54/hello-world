@@ -1,0 +1,256 @@
+// =====================================================================
+// Приймач NMEA (ZDA + GGA) від Trimble ACE III для CPU 313C-2 PtP
+// S7-SCL (STEP 7 v5.x). НЕ КОМПІЛЮВАЛОСЬ І НЕ ПЕРЕВІРЯЛОСЬ на ПЛК —
+// це заготовка для перевірки й доопрацювання.
+//
+// Умови:
+//  - PtP: кінець кадру "1st AND 2nd character", 0D 0A (CR LF);
+//    кожен рядок NMEA приходить окремим кадром.
+//  - Існуючий виклик RCV_PTP лишається; його RD_1 вказує на масив
+//    ARRAY[0..99] OF CHAR (100 байт), NDR і LEN подаються сюди.
+//  - Імена DIG, HEXV, NMEA_REAL, GPS_NMEA внести в таблицю символів
+//    (напр. FC201, FC202, FC203, FB201) перед компіляцією.
+//  - Якщо компілятор не знає CHAR_TO_INT, замінити у DIG/HEXV на
+//    WORD_TO_INT(BYTE_TO_WORD(CHAR_TO_BYTE(c))).
+//  - Увага: у SCL символ '$' у літералі пишеться як '$$'.
+// =====================================================================
+
+FUNCTION DIG : INT          // цифра '0'..'9' -> 0..9
+VAR_INPUT c : CHAR; END_VAR
+BEGIN
+  DIG := CHAR_TO_INT(c) - 48;
+END_FUNCTION
+
+FUNCTION HEXV : INT         // '0'..'9','A'..'F' -> 0..15, інакше -1
+VAR_INPUT c : CHAR; END_VAR
+VAR v : INT; END_VAR
+BEGIN
+  v := CHAR_TO_INT(c);
+  IF v >= 48 AND v <= 57 THEN HEXV := v - 48;
+  ELSIF v >= 65 AND v <= 70 THEN HEXV := v - 55;
+  ELSIF v >= 97 AND v <= 102 THEN HEXV := v - 87;
+  ELSE HEXV := -1;
+  END_IF;
+END_FUNCTION
+
+FUNCTION NMEA_REAL : REAL   // поле "123.45" -> REAL; порожнє/помилка -> -1.0
+VAR_INPUT S : INT; L : INT; END_VAR
+VAR_IN_OUT Buf : ARRAY[0..99] OF CHAR; END_VAR
+VAR i : INT; c : CHAR; v : REAL; f : REAL; dot : BOOL; any : BOOL; END_VAR
+BEGIN
+  NMEA_REAL := -1.0;
+  v := 0.0; f := 0.1; dot := FALSE; any := FALSE;
+  IF L <= 0 OR S < 0 OR S + L > 100 THEN RETURN; END_IF;
+  FOR i := S TO S + L - 1 DO
+    c := Buf[i];
+    IF c >= '0' AND c <= '9' THEN
+      any := TRUE;
+      IF NOT dot THEN
+        v := v * 10.0 + DINT_TO_REAL(INT_TO_DINT(DIG(c)));
+      ELSE
+        v := v + f * DINT_TO_REAL(INT_TO_DINT(DIG(c)));
+        f := f * 0.1;
+      END_IF;
+    ELSIF c = '.' AND NOT dot THEN
+      dot := TRUE;
+    ELSE
+      RETURN;
+    END_IF;
+  END_FOR;
+  IF any THEN NMEA_REAL := v; END_IF;
+END_FUNCTION
+
+FUNCTION_BLOCK GPS_NMEA
+VAR_INPUT
+  NDR      : BOOL;            // з RCV_PTP: новий кадр
+  LEN      : INT;             // з RCV_PTP: довжина кадру
+  CtrlYear : INT;             // дата контролера в UTC
+  CtrlMonth: INT;
+  CtrlDay  : INT;
+  CtrlSec  : DINT;            // час контролера в UTC, с від півночі
+  MinSats  : INT  := 3;       // мін. супутників
+  MaxHDOP  : REAL := 6.0;     // макс. HDOP
+  MaxJump  : DINT := 10;      // макс. розходження для автокорекції, с
+  NeedOK   : INT  := 30;      // правильних пар поспіль до довіри
+  RefLat   : REAL := 0.0;     // еталон, хвилини: дд*60+мм.ммм (0 = не перевіряти)
+  RefLon   : REAL := 0.0;
+  MaxDevM  : REAL := 200.0;   // допуск позиції, м
+  StaleMs  : DINT := 5000;    // немає пар довше -> Stale
+END_VAR
+VAR_IN_OUT
+  Buf : ARRAY[0..99] OF CHAR; // буфер RCV_PTP
+END_VAR
+VAR_OUTPUT
+  GpsOK      : BOOL;          // GPS перевірено, можна довіряти
+  Stale      : BOOL;          // давно немає правильних пар
+  Suspect    : BOOL;          // підозра (стрибок часу / позиція)
+  Reason     : INT;           // 0 OK,1 формат/сума,2 немає фіксу,3 хід часу,
+                              // 4 дата,5 стрибок,6 немає даних,7 позиція
+  CorrNow    : BOOL;          // імпульс: коригувати зараз (GPS-секунда = 45)
+  Year       : INT;           // перевірений час GPS (UTC)
+  Month      : INT;
+  Day        : INT;
+  SecOfDay   : DINT;
+  Diff       : DINT;          // GPS - контролер, с
+  Quality    : INT;           // з GGA
+  Sats       : INT;
+  HDOP       : REAL;
+  DevM       : REAL;          // відхилення від еталону, м
+  OkCnt      : INT;
+  BadCnt     : DINT;
+END_VAR
+VAR
+  i : INT; n : INT; star : INT; nf : INT;
+  fs : ARRAY[0..16] OF INT;   // початки полів GGA
+  cs : BYTE; h1 : INT; h2 : INT; ok : BOOL; near : BOOL;
+  hh : INT; mi : INT; ss : INT;
+  zSec : DINT; zY : INT; zM : INT; zD : INT; zValid : BOOL;
+  gSec : DINT; gQ : INT; gS : INT; gH : REAL; gLat : REAL; gLon : REAL; gValid : BOOL;
+  v : REAL; dd : REAL;
+  prevSec : DINT := -1;
+  lastPair : DINT := -1;
+  tNow : TIME; tLast : TIME; first : BOOL := TRUE;
+  d : DINT; dLat : REAL; dLon : REAL;
+END_VAR
+
+BEGIN
+  CorrNow := FALSE;
+  tNow := TIME_TCK();
+  IF first THEN tLast := tNow; first := FALSE; END_IF;
+
+  IF NDR AND LEN >= 10 THEN
+    n := LEN; IF n > 100 THEN n := 100; END_IF;
+
+    // ---- контрольна сума: XOR між '$' і '*' ----
+    star := -1; cs := 16#00;
+    FOR i := 1 TO n - 1 DO
+      IF Buf[i] = '*' THEN star := i; EXIT; END_IF;
+      cs := cs XOR CHAR_TO_BYTE(Buf[i]);
+    END_FOR;
+    ok := (Buf[0] = '$$') AND (star > 0) AND (star + 2 < n);
+    IF ok THEN
+      h1 := HEXV(Buf[star + 1]); h2 := HEXV(Buf[star + 2]);
+      ok := (h1 >= 0) AND (h2 >= 0) AND ((h1 * 16 + h2) = WORD_TO_INT(BYTE_TO_WORD(cs)));
+    END_IF;
+
+    IF NOT ok THEN
+      Reason := 1; BadCnt := BadCnt + 1;
+
+    // ---- ZDA: фіксовані позиції ----
+    ELSIF Buf[3] = 'Z' AND Buf[4] = 'D' AND Buf[5] = 'A' THEN
+      zValid := (star >= 26) AND Buf[6] = ',' AND Buf[13] = '.' AND Buf[15] = ','
+                AND Buf[18] = ',' AND Buf[21] = ',';
+      FOR i := 7 TO 25 DO
+        IF i <> 13 AND i <> 15 AND i <> 18 AND i <> 21 THEN
+          IF NOT (Buf[i] >= '0' AND Buf[i] <= '9') THEN zValid := FALSE; END_IF;
+        END_IF;
+      END_FOR;
+      IF zValid THEN
+        hh := DIG(Buf[7]) * 10 + DIG(Buf[8]);
+        mi := DIG(Buf[9]) * 10 + DIG(Buf[10]);
+        ss := DIG(Buf[11]) * 10 + DIG(Buf[12]);
+        zD := DIG(Buf[16]) * 10 + DIG(Buf[17]);
+        zM := DIG(Buf[19]) * 10 + DIG(Buf[20]);
+        zY := DIG(Buf[22]) * 1000 + DIG(Buf[23]) * 100 + DIG(Buf[24]) * 10 + DIG(Buf[25]);
+        zValid := hh < 24 AND mi < 60 AND ss < 60 AND zD >= 1 AND zD <= 31 AND zM >= 1 AND zM <= 12;
+        zSec := INT_TO_DINT(hh) * 3600 + INT_TO_DINT(mi) * 60 + INT_TO_DINT(ss);
+      END_IF;
+      IF NOT zValid THEN Reason := 1; BadCnt := BadCnt + 1; END_IF;
+
+    // ---- GGA: розбір за комами ----
+    ELSIF Buf[3] = 'G' AND Buf[4] = 'G' AND Buf[5] = 'A' THEN
+      nf := 0; fs[0] := 0;
+      FOR i := 0 TO star - 1 DO
+        IF Buf[i] = ',' AND nf < 15 THEN nf := nf + 1; fs[nf] := i + 1; END_IF;
+      END_FOR;
+      fs[nf + 1] := star + 1;
+      gValid := (nf >= 8) AND (fs[2] - fs[1] - 1 >= 6);
+      IF gValid THEN
+        FOR i := fs[1] TO fs[1] + 5 DO
+          IF NOT (Buf[i] >= '0' AND Buf[i] <= '9') THEN gValid := FALSE; END_IF;
+        END_FOR;
+      END_IF;
+      IF gValid THEN
+        i := fs[1];
+        gSec := INT_TO_DINT(DIG(Buf[i]) * 10 + DIG(Buf[i + 1])) * 3600
+              + INT_TO_DINT(DIG(Buf[i + 2]) * 10 + DIG(Buf[i + 3])) * 60
+              + INT_TO_DINT(DIG(Buf[i + 4]) * 10 + DIG(Buf[i + 5]));
+        v := NMEA_REAL(S := fs[6], L := fs[7] - fs[6] - 1, Buf := Buf);
+        IF v < 0.0 THEN gQ := 0; ELSE gQ := REAL_TO_INT(v); END_IF;
+        v := NMEA_REAL(S := fs[7], L := fs[8] - fs[7] - 1, Buf := Buf);
+        IF v < 0.0 THEN gS := 0; ELSE gS := REAL_TO_INT(v); END_IF;
+        gH := NMEA_REAL(S := fs[8], L := fs[9] - fs[8] - 1, Buf := Buf);
+        v := NMEA_REAL(S := fs[2], L := fs[3] - fs[2] - 1, Buf := Buf);    // ддмм.ммм
+        IF v < 0.0 THEN gLat := -1.0;
+        ELSE dd := DINT_TO_REAL(TRUNC(v / 100.0)); gLat := dd * 60.0 + (v - dd * 100.0);
+        END_IF;
+        v := NMEA_REAL(S := fs[4], L := fs[5] - fs[4] - 1, Buf := Buf);    // дддмм.ммм
+        IF v < 0.0 THEN gLon := -1.0;
+        ELSE dd := DINT_TO_REAL(TRUNC(v / 100.0)); gLon := dd * 60.0 + (v - dd * 100.0);
+        END_IF;
+        Quality := gQ; Sats := gS; HDOP := gH;
+      ELSE
+        Reason := 1; BadCnt := BadCnt + 1;
+      END_IF;
+    END_IF;
+
+    // ---- пара ZDA + GGA з однаковим hhmmss (порядок будь-який) ----
+    IF zValid AND gValid AND (zSec = gSec) AND (zSec <> lastPair) THEN
+      lastPair := zSec; tLast := tNow;
+      ok := TRUE; Suspect := FALSE;
+
+      IF gQ < 1 OR gS < MinSats OR gH < 0.0 OR gH > MaxHDOP THEN
+        ok := FALSE; Reason := 2;                         // немає (доброго) фіксу
+      END_IF;
+
+      IF ok AND prevSec >= 0 THEN
+        d := (zSec - prevSec + 86400) MOD 86400;
+        IF d < 1 OR d > 2 THEN ok := FALSE; Reason := 3; END_IF;   // застиг/стрибнув
+      END_IF;
+      prevSec := zSec;
+
+      near := (zSec < 600) OR (zSec > 85800);             // біля півночі UTC
+      IF ok AND NOT near AND (zY <> CtrlYear OR zM <> CtrlMonth OR zD <> CtrlDay) THEN
+        ok := FALSE; Reason := 4;                         // чужа дата (напр. 2028)
+      END_IF;
+
+      IF ok AND RefLat > 0.0 THEN
+        IF gLat < 0.0 OR gLon < 0.0 THEN
+          ok := FALSE; Reason := 7; Suspect := TRUE;
+        ELSE
+          dLat := (gLat - RefLat) * 1852.0;
+          dLon := (gLon - RefLon) * 1852.0 * COS(gLat / 60.0 * 0.0174533);
+          DevM := SQRT(dLat * dLat + dLon * dLon);
+          IF DevM > MaxDevM THEN ok := FALSE; Reason := 7; Suspect := TRUE; END_IF;
+        END_IF;
+      END_IF;
+
+      Diff := zSec - CtrlSec;
+      IF Diff > 43200 THEN Diff := Diff - 86400;
+      ELSIF Diff < -43200 THEN Diff := Diff + 86400;
+      END_IF;
+
+      IF ok THEN
+        IF OkCnt < 32767 THEN OkCnt := OkCnt + 1; END_IF;
+        Reason := 0;
+        Year := zY; Month := zM; Day := zD; SecOfDay := zSec;
+      ELSE
+        OkCnt := 0; BadCnt := BadCnt + 1;
+      END_IF;
+      GpsOK := OkCnt >= NeedOK;
+
+      IF GpsOK AND ABS(Diff) > MaxJump THEN Suspect := TRUE; Reason := 5; END_IF;
+
+      // корекція раз на хвилину, коли GPS-секунда = 45
+      CorrNow := GpsOK AND NOT Suspect AND (ABS(Diff) >= 1) AND (ABS(Diff) <= MaxJump)
+                 AND ((zSec MOD 60) = 45);
+    END_IF;
+  END_IF;
+
+  // ---- немає правильних пар ----
+  IF TIME_TO_DINT(tNow - tLast) > StaleMs THEN
+    Stale := TRUE; GpsOK := FALSE; OkCnt := 0; Reason := 6;
+  ELSE
+    Stale := FALSE;
+  END_IF;
+END_FUNCTION_BLOCK
