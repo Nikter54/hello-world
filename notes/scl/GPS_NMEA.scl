@@ -63,7 +63,7 @@ END_FUNCTION
 FUNCTION_BLOCK GPS_NMEA
 VAR_INPUT
   NDR      : BOOL;            // з RCV_PTP: новий кадр
-  LEN      : INT;             // з RCV_PTP: довжина кадру
+  RxLen    : INT;             // з RCV_PTP: довжина кадру
   CtrlYear : INT;             // дата контролера в UTC
   CtrlMonth: INT;
   CtrlDay  : INT;
@@ -103,7 +103,7 @@ END_VAR
 VAR
   i : INT; n : INT; star : INT; nf : INT;
   fs : ARRAY[0..16] OF INT;   // початки полів GGA
-  cs : BYTE; h1 : INT; h2 : INT; ok : BOOL; near : BOOL;
+  cs : BYTE; h1 : INT; h2 : INT; good : BOOL; near : BOOL;
   hh : INT; mi : INT; ss : INT;
   zSec : DINT; zY : INT; zM : INT; zD : INT; zValid : BOOL;
   gSec : DINT; gQ : INT; gS : INT; gH : REAL; gLat : REAL; gLon : REAL; gValid : BOOL;
@@ -119,8 +119,8 @@ BEGIN
   tNow := TIME_TCK();
   IF first THEN tLast := tNow; first := FALSE; END_IF;
 
-  IF NDR AND LEN >= 10 THEN
-    n := LEN; IF n > 100 THEN n := 100; END_IF;
+  IF NDR AND RxLen >= 10 THEN
+    n := RxLen; IF n > 100 THEN n := 100; END_IF;
 
     // ---- контрольна сума: XOR між '$' і '*' ----
     star := -1; cs := 16#00;
@@ -128,13 +128,13 @@ BEGIN
       IF Buf[i] = '*' THEN star := i; EXIT; END_IF;
       cs := cs XOR CHAR_TO_BYTE(Buf[i]);
     END_FOR;
-    ok := (Buf[0] = '$$') AND (star > 0) AND (star + 2 < n);
-    IF ok THEN
+    good := (Buf[0] = '$$') AND (star > 0) AND (star + 2 < n);
+    IF good THEN
       h1 := HEXV(Buf[star + 1]); h2 := HEXV(Buf[star + 2]);
-      ok := (h1 >= 0) AND (h2 >= 0) AND ((h1 * 16 + h2) = WORD_TO_INT(BYTE_TO_WORD(cs)));
+      good := (h1 >= 0) AND (h2 >= 0) AND ((h1 * 16 + h2) = WORD_TO_INT(BYTE_TO_WORD(cs)));
     END_IF;
 
-    IF NOT ok THEN
+    IF NOT good THEN
       Reason := 1; BadCnt := BadCnt + 1;
 
     // ---- ZDA: фіксовані позиції ----
@@ -198,31 +198,31 @@ BEGIN
     // ---- пара ZDA + GGA з однаковим hhmmss (порядок будь-який) ----
     IF zValid AND gValid AND (zSec = gSec) AND (zSec <> lastPair) THEN
       lastPair := zSec; tLast := tNow;
-      ok := TRUE; Suspect := FALSE;
+      good := TRUE; Suspect := FALSE;
 
       IF gQ < 1 OR gS < MinSats OR gH < 0.0 OR gH > MaxHDOP THEN
-        ok := FALSE; Reason := 2;                         // немає (доброго) фіксу
+        good := FALSE; Reason := 2;                         // немає (доброго) фіксу
       END_IF;
 
-      IF ok AND prevSec >= 0 THEN
+      IF good AND prevSec >= 0 THEN
         d := (zSec - prevSec + 86400) MOD 86400;
-        IF d < 1 OR d > 2 THEN ok := FALSE; Reason := 3; END_IF;   // застиг/стрибнув
+        IF d < 1 OR d > 2 THEN good := FALSE; Reason := 3; END_IF;   // застиг/стрибнув
       END_IF;
       prevSec := zSec;
 
       near := (zSec < 600) OR (zSec > 85800);             // біля півночі UTC
-      IF ok AND NOT near AND (zY <> CtrlYear OR zM <> CtrlMonth OR zD <> CtrlDay) THEN
-        ok := FALSE; Reason := 4;                         // чужа дата (напр. 2028)
+      IF good AND NOT near AND (zY <> CtrlYear OR zM <> CtrlMonth OR zD <> CtrlDay) THEN
+        good := FALSE; Reason := 4;                         // чужа дата (напр. 2028)
       END_IF;
 
-      IF ok AND RefLat > 0.0 THEN
+      IF good AND RefLat > 0.0 THEN
         IF gLat < 0.0 OR gLon < 0.0 THEN
-          ok := FALSE; Reason := 7; Suspect := TRUE;
+          good := FALSE; Reason := 7; Suspect := TRUE;
         ELSE
           dLat := (gLat - RefLat) * 1852.0;
           dLon := (gLon - RefLon) * 1852.0 * COS(gLat / 60.0 * 0.0174533);
           DevM := SQRT(dLat * dLat + dLon * dLon);
-          IF DevM > MaxDevM THEN ok := FALSE; Reason := 7; Suspect := TRUE; END_IF;
+          IF DevM > MaxDevM THEN good := FALSE; Reason := 7; Suspect := TRUE; END_IF;
         END_IF;
       END_IF;
 
@@ -231,7 +231,7 @@ BEGIN
       ELSIF Diff < -43200 THEN Diff := Diff + 86400;
       END_IF;
 
-      IF ok THEN
+      IF good THEN
         IF OkCnt < 32767 THEN OkCnt := OkCnt + 1; END_IF;
         Reason := 0; NewOK := TRUE;
         Year := zY; Month := zM; Day := zD; SecOfDay := zSec;

@@ -25,7 +25,7 @@ BEGIN
 
   GPS_NMEA.GPS_NMEA_DB(
       NDR       := "Input_DB".NDR,
-      LEN       := "Input_DB".LEN,
+      RxLen     := "Input_DB".LEN,
       CtrlYear  := y,
       CtrlMonth := WORD_BCD_TO_INT(BYTE_TO_WORD(b[1])),
       CtrlDay   := WORD_BCD_TO_INT(BYTE_TO_WORD(b[2])),
