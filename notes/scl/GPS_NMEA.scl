@@ -103,6 +103,7 @@ END_VAR
 VAR
   i : INT; n : INT; star : INT; nf : INT;
   fs : ARRAY[0..16] OF INT;   // початки полів GGA
+  wb : ARRAY[0..99] OF CHAR;  // копія буфера для передачі у NMEA_REAL
   cs : BYTE; h1 : INT; h2 : INT; good : BOOL; near : BOOL;
   hh : INT; mi : INT; ss : INT;
   zSec : DINT; zY : INT; zM : INT; zD : INT; zValid : BOOL;
@@ -121,6 +122,7 @@ BEGIN
 
   IF NDR AND RxLen >= 10 THEN
     n := RxLen; IF n > 100 THEN n := 100; END_IF;
+    wb := Buf;   // IN_OUT-масив FB не можна передати далі у FC — працюємо з копією
 
     // ---- контрольна сума: XOR між '$' і '*' ----
     star := -1; cs := 16#00;
@@ -176,16 +178,16 @@ BEGIN
         gSec := INT_TO_DINT(DIG(Buf[i]) * 10 + DIG(Buf[i + 1])) * 3600
               + INT_TO_DINT(DIG(Buf[i + 2]) * 10 + DIG(Buf[i + 3])) * 60
               + INT_TO_DINT(DIG(Buf[i + 4]) * 10 + DIG(Buf[i + 5]));
-        v := NMEA_REAL(S := fs[6], L := fs[7] - fs[6] - 1, Buf := Buf);
+        v := NMEA_REAL(S := fs[6], L := fs[7] - fs[6] - 1, Buf := wb);
         IF v < 0.0 THEN gQ := 0; ELSE gQ := REAL_TO_INT(v); END_IF;
-        v := NMEA_REAL(S := fs[7], L := fs[8] - fs[7] - 1, Buf := Buf);
+        v := NMEA_REAL(S := fs[7], L := fs[8] - fs[7] - 1, Buf := wb);
         IF v < 0.0 THEN gS := 0; ELSE gS := REAL_TO_INT(v); END_IF;
-        gH := NMEA_REAL(S := fs[8], L := fs[9] - fs[8] - 1, Buf := Buf);
-        v := NMEA_REAL(S := fs[2], L := fs[3] - fs[2] - 1, Buf := Buf);    // ддмм.ммм
+        gH := NMEA_REAL(S := fs[8], L := fs[9] - fs[8] - 1, Buf := wb);
+        v := NMEA_REAL(S := fs[2], L := fs[3] - fs[2] - 1, Buf := wb);    // ддмм.ммм
         IF v < 0.0 THEN gLat := -1.0;
         ELSE dd := DINT_TO_REAL(TRUNC(v / 100.0)); gLat := dd * 60.0 + (v - dd * 100.0);
         END_IF;
-        v := NMEA_REAL(S := fs[4], L := fs[5] - fs[4] - 1, Buf := Buf);    // дддмм.ммм
+        v := NMEA_REAL(S := fs[4], L := fs[5] - fs[4] - 1, Buf := wb);    // дддмм.ммм
         IF v < 0.0 THEN gLon := -1.0;
         ELSE dd := DINT_TO_REAL(TRUNC(v / 100.0)); gLon := dd * 60.0 + (v - dd * 100.0);
         END_IF;
