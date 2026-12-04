@@ -36,15 +36,15 @@ END_FUNCTION
 FUNCTION NMEA_REAL : REAL   // поле "123.45" -> REAL; порожнє/помилка -> -1.0
 VAR_INPUT S : INT; L : INT; END_VAR
 VAR_IN_OUT Buf : ARRAY[0..99] OF CHAR; END_VAR
-VAR i : INT; c : CHAR; v : REAL; f : REAL; dot : BOOL; any : BOOL; END_VAR
+VAR i : INT; c : CHAR; v : REAL; f : REAL; dot : BOOL; got : BOOL; END_VAR
 BEGIN
   NMEA_REAL := -1.0;
-  v := 0.0; f := 0.1; dot := FALSE; any := FALSE;
+  v := 0.0; f := 0.1; dot := FALSE; got := FALSE;
   IF L <= 0 OR S < 0 OR S + L > 100 THEN RETURN; END_IF;
   FOR i := S TO S + L - 1 DO
     c := Buf[i];
     IF c >= '0' AND c <= '9' THEN
-      any := TRUE;
+      got := TRUE;
       IF NOT dot THEN
         v := v * 10.0 + DINT_TO_REAL(INT_TO_DINT(DIG(c)));
       ELSE
@@ -57,7 +57,7 @@ BEGIN
       RETURN;
     END_IF;
   END_FOR;
-  IF any THEN NMEA_REAL := v; END_IF;
+  IF got THEN NMEA_REAL := v; END_IF;
 END_FUNCTION
 
 FUNCTION_BLOCK GPS_NMEA
