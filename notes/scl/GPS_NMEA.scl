@@ -87,6 +87,7 @@ VAR_OUTPUT
   Reason     : INT;           // 0 OK,1 формат/сума,2 немає фіксу,3 хід часу,
                               // 4 дата,5 стрибок,6 немає даних,7 позиція
   CorrNow    : BOOL;          // імпульс: коригувати зараз (GPS-секунда = 45)
+  NewOK      : BOOL;          // імпульс: щойно прийнято правильну пару
   Year       : INT;           // перевірений час GPS (UTC)
   Month      : INT;
   Day        : INT;
@@ -114,7 +115,7 @@ VAR
 END_VAR
 
 BEGIN
-  CorrNow := FALSE;
+  CorrNow := FALSE; NewOK := FALSE;
   tNow := TIME_TCK();
   IF first THEN tLast := tNow; first := FALSE; END_IF;
 
@@ -232,7 +233,7 @@ BEGIN
 
       IF ok THEN
         IF OkCnt < 32767 THEN OkCnt := OkCnt + 1; END_IF;
-        Reason := 0;
+        Reason := 0; NewOK := TRUE;
         Year := zY; Month := zM; Day := zD; SecOfDay := zSec;
       ELSE
         OkCnt := 0; BadCnt := BadCnt + 1;

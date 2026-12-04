@@ -161,3 +161,13 @@ PDF: https://xdevs.com/doc/Trimble/Manuals/Old%20Manuals/Ace%20_III.pdf
 - Скрін DB приймача (RCV_PTP: EN_R, R, NDR, ERROR, LEN, STATUS): у буфері з байта 6 — `$GPGGA,041000.1,,,,,0,00,,,,,,,*7C` (GGA без фіксу), а з байта 40 вже `$` наступного рядка → рядки злипаються в одному буфері; розбір ZDA за фіксованими позиціями отримує GGA. Рішення — новий приймач.
   Структура нового приймача: PtP з кінцем кадру CR LF → кожен рядок окремо; буфер ARRAY[0..99] OF CHAR; за NDR — класифікація за `$GPZDA`/`$GPGGA`; перевірка контрольної суми (XOR між `$` і `*`); ZDA — фіксовані позиції; GGA — розбір за комами (поля 1 час, 6 якість, 7 супутники, 8 HDOP, 2–5 координати); пара ZDA+GGA з однаковим hhmmss (порядок будь-який) → перевірки → корекція на 45-й с; виходи стану для Індела.
 - SCL-заготовка нового приймача: notes/scl/GPS_NMEA.scl (не компілювалась).
+
+## Вбудовування в існуючу програму (FC9 "set prec time", 2003 р.)
+Стара FC9: м.1 RES_RCVB (DB35) за ERROR; м.2 RCV_PTP (DB34), RD_1="Input_DB".Dollar; м.3 "Read GPS DT" (символи→INT у "GPS DT"=DB6) за NDR; м.4–10 → GPS_D_T (DB6.DBB44–49, BCD); м.11 Zima-Leto; м.12 AD_DT_TM(+2H) → GPS_D_T_Korr; м.13 GPS_CPU (з Індела) AND SS==45 → SET_CLK; м.14 READ_CLK → DT_cloc_CPU; м.15 +1H влітку (показ). Годинник CPU = UTC+2 завжди.
+Мінімальні зміни:
+1. "Input_DB": з байта 6.0 замість окремих CHAR — `Buf : ARRAY[0..99] OF CHAR`; м.2 RD_1 := "Input_DB".Buf. PtP — кінець кадру 0D 0A.
+2. Додати блоки DIG/HEXV/NMEA_REAL (FC), GPS_NMEA (FB) + DB екземпляра GPS_NMEA_DB, GPS_GLUE (FC) — файли notes/scl/.
+3. м.3: замість "Read GPS DT" — виклик GPS_GLUE, EN = 1 (кожен цикл).
+4. м.13: замість CMP "GPS DT".SS == 45 — контакт "GPS_NMEA_DB".CorrNow (AND GPS_CPU лишається).
+Мережі 1, 4–12, 14, 15 — без змін. Для Індела — нові теги з GPS_NMEA_DB (GpsOK, Stale, Suspect, Reason, Diff, Quality, Sats, HDOP).
+Зауваження до старої м.13: SET_CLK спрацьовував увесь час, поки SS = 45 (багато разів за секунду) і без перевірок даних — нова схема дає один імпульс.

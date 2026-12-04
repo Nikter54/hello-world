@@ -1,0 +1,47 @@
+// =====================================================================
+// GPS_GLUE — заміна мережі 3 ("Read GPS DT") у FC9 "set prec time".
+// Викликати в мережі 3 FC9 з EN = 1 (КОЖЕН цикл, не лише за NDR).
+// НЕ КОМПІЛЮВАЛОСЬ І НЕ ПЕРЕВІРЯЛОСЬ.
+//
+// Припущення (з FC9): годинник CPU завжди йде за UTC+2
+//   (мережа 12: UTC + T#2H -> SET_CLK; мережа 15: +1H лише для показу влітку).
+// Потрібно в таблиці символів: GPS_NMEA (FB), GPS_NMEA_DB (його DB екземпляра,
+//   напр. DB36), GPS_GLUE (FC), READ_CLK (SFC1), SB_DT_TM (FC35, IEC).
+// "Input_DB": байти з 6.0 замінити на  Buf : ARRAY[0..99] OF CHAR;
+//   у мережі 2 RD_1 := "Input_DB".Buf.
+// =====================================================================
+FUNCTION GPS_GLUE : VOID
+VAR_TEMP
+  cpu : DATE_AND_TIME;
+  utc : DATE_AND_TIME;
+  b AT utc : ARRAY[0..7] OF BYTE;   // BCD: рік, міс, день, год, хв, с, ...
+  r : INT; y : INT; s : DINT;
+END_VAR
+BEGIN
+  r := READ_CLK(CDT := cpu);
+  utc := SB_DT_TM(T := cpu, D := T#2H);          // UTC контролера
+  y := WORD_BCD_TO_INT(BYTE_TO_WORD(b[0]));
+  IF y < 90 THEN y := y + 2000; ELSE y := y + 1900; END_IF;
+
+  GPS_NMEA.GPS_NMEA_DB(
+      NDR       := "Input_DB".NDR,
+      LEN       := "Input_DB".LEN,
+      CtrlYear  := y,
+      CtrlMonth := WORD_BCD_TO_INT(BYTE_TO_WORD(b[1])),
+      CtrlDay   := WORD_BCD_TO_INT(BYTE_TO_WORD(b[2])),
+      CtrlSec   := INT_TO_DINT(WORD_BCD_TO_INT(BYTE_TO_WORD(b[3]))) * 3600
+                 + INT_TO_DINT(WORD_BCD_TO_INT(BYTE_TO_WORD(b[4]))) * 60
+                 + INT_TO_DINT(WORD_BCD_TO_INT(BYTE_TO_WORD(b[5]))),
+      Buf       := "Input_DB".Buf);
+
+  // Лише перевірений час потрапляє в "GPS DT" — мережі 4–12 далі без змін.
+  IF "GPS_NMEA_DB".NewOK THEN
+    s := "GPS_NMEA_DB".SecOfDay;
+    "GPS DT".HH    := DINT_TO_INT(s / 3600);
+    "GPS DT".MM    := DINT_TO_INT((s MOD 3600) / 60);
+    "GPS DT".SS    := DINT_TO_INT(s MOD 60);
+    "GPS DT".Day   := "GPS_NMEA_DB".Day;
+    "GPS DT".Month := "GPS_NMEA_DB".Month;
+    "GPS DT".Year  := "GPS_NMEA_DB".Year;
+  END_IF;
+END_FUNCTION
