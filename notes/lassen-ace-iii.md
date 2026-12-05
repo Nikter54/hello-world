@@ -171,3 +171,5 @@ PDF: https://xdevs.com/doc/Trimble/Manuals/Old%20Manuals/Ace%20_III.pdf
 4. м.13: замість CMP "GPS DT".SS == 45 — контакт "GPS_NMEA_DB".CorrNow (AND GPS_CPU лишається).
 Мережі 1, 4–12, 14, 15 — без змін. Для Індела — нові теги з GPS_NMEA_DB (GpsOK, Stale, Suspect, Reason, Diff, Quality, Sats, HDOP).
 Зауваження до старої м.13: SET_CLK спрацьовував увесь час, поки SS = 45 (багато разів за секунду) і без перевірок даних — нова схема дає один імпульс.
+- 2026-12-05: усе скомпільовано (DIG/HEXV/NMEA_REAL FC201–203, GPS_NMEA FB201, DB36, GPS_GLUE, зміни DB5). У контролер ще НЕ завантажено. У даних прийому видно `$r$l` (CR LF) наприкінці — CR LF входять у прийняті дані.
+  План завантаження (бажано на місці, не віддалено): резервна копія проєкту → GPS_CPU у Інделі вимкнути → змінити FC9 (м.2 RD_1, м.3 GPS_GLUE EN=1, м.13 CorrNow) → HW Config: PtP кінець кадру 0D 0A → завантажити HW Config і блоки (FC35, FC201–204, FB201, DB36, DB5, FC9) → у VAT дивитися GPS_NMEA_DB (Quality, Sats, Reason, OkCnt, Diff, GpsOK) → GPS_CPU увімкнути лише коли GpsOK і Diff розумний.
