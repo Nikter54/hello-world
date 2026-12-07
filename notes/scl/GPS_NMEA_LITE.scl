@@ -1,0 +1,191 @@
+// =====================================================================
+// GPS_NMEA — ПОЛЕГШЕНА версія (менше пам'яті). Той самий FB GPS_NMEA,
+// той самий виклик з GPS_GLUE. НЕ КОМПІЛЮВАЛОСЬ І НЕ ПЕРЕВІРЯЛОСЬ.
+// Прибрано: NMEA_REAL і копію буфера (100 байт), HDOP, перевірку
+// координат (REAL, COS, SQRT). FC HEXV лишається, FC NMEA_REAL — не потрібна.
+// Після компіляції DB36 створити заново (інтерфейс FB змінився).
+// =====================================================================
+
+FUNCTION DIG : INT
+VAR_INPUT c : CHAR; END_VAR
+BEGIN
+  DIG := CHAR_TO_INT(c) - 48;
+END_FUNCTION
+
+FUNCTION HEXV : INT
+VAR_INPUT c : CHAR; END_VAR
+VAR v : INT; END_VAR
+BEGIN
+  v := CHAR_TO_INT(c);
+  IF v >= 48 AND v <= 57 THEN HEXV := v - 48;
+  ELSIF v >= 65 AND v <= 70 THEN HEXV := v - 55;
+  ELSE HEXV := -1;
+  END_IF;
+END_FUNCTION
+
+FUNCTION_BLOCK GPS_NMEA
+VAR_INPUT
+  NDR      : BOOL;
+  RxLen    : INT;
+  CtrlYear : INT;
+  CtrlMonth: INT;
+  CtrlDay  : INT;
+  CtrlSec  : DINT;            // UTC, с від півночі
+  MinSats  : INT  := 3;
+  MaxJump  : DINT := 10;
+  NeedOK   : INT  := 30;
+  StaleMs  : DINT := 5000;
+END_VAR
+VAR_IN_OUT
+  Buf : ARRAY[0..99] OF CHAR;
+END_VAR
+VAR_OUTPUT
+  GpsOK   : BOOL;
+  Stale   : BOOL;
+  Suspect : BOOL;
+  Reason  : INT;              // 0 OK,1 формат/сума,2 немає фіксу,3 хід часу,4 дата,5 стрибок,6 немає даних
+  CorrNow : BOOL;
+  NewOK   : BOOL;
+  Year    : INT;
+  Month   : INT;
+  Day     : INT;
+  SecOfDay: DINT;
+  Diff    : DINT;
+  Quality : INT;
+  Sats    : INT;
+  OkCnt   : INT;
+END_VAR
+VAR
+  i : INT; n : INT; star : INT; nf : INT; p : INT; L : INT;
+  fs : ARRAY[0..9] OF INT;
+  cs : BYTE; h1 : INT; h2 : INT; good : BOOL;
+  hh : INT; mi : INT; ss : INT;
+  zSec : DINT; zY : INT; zM : INT; zD : INT; zValid : BOOL;
+  gSec : DINT; gQ : INT; gS : INT; gValid : BOOL;
+  prevSec : DINT := -1;
+  lastPair : DINT := -1;
+  tNow : TIME; tLast : TIME; first : BOOL := TRUE;
+  d : DINT;
+END_VAR
+
+BEGIN
+  CorrNow := FALSE; NewOK := FALSE;
+  tNow := TIME_TCK();
+  IF first THEN tLast := tNow; first := FALSE; END_IF;
+
+  IF NDR AND RxLen >= 10 THEN
+    n := RxLen; IF n > 100 THEN n := 100; END_IF;
+
+    star := -1; cs := 16#00;
+    FOR i := 1 TO n - 1 DO
+      IF Buf[i] = '*' THEN star := i; EXIT; END_IF;
+      cs := cs XOR CHAR_TO_BYTE(Buf[i]);
+    END_FOR;
+    good := (Buf[0] = '$$') AND (star > 0) AND (star + 2 < n);
+    IF good THEN
+      h1 := HEXV(Buf[star + 1]); h2 := HEXV(Buf[star + 2]);
+      good := (h1 >= 0) AND (h2 >= 0) AND ((h1 * 16 + h2) = WORD_TO_INT(BYTE_TO_WORD(cs)));
+    END_IF;
+
+    IF NOT good THEN
+      Reason := 1;
+
+    ELSIF Buf[3] = 'Z' AND Buf[4] = 'D' AND Buf[5] = 'A' THEN
+      zValid := (star >= 26) AND Buf[6] = ',' AND Buf[13] = '.' AND Buf[15] = ','
+                AND Buf[18] = ',' AND Buf[21] = ',';
+      FOR i := 7 TO 25 DO
+        IF i <> 13 AND i <> 15 AND i <> 18 AND i <> 21 THEN
+          IF NOT (Buf[i] >= '0' AND Buf[i] <= '9') THEN zValid := FALSE; END_IF;
+        END_IF;
+      END_FOR;
+      IF zValid THEN
+        hh := DIG(Buf[7]) * 10 + DIG(Buf[8]);
+        mi := DIG(Buf[9]) * 10 + DIG(Buf[10]);
+        ss := DIG(Buf[11]) * 10 + DIG(Buf[12]);
+        zD := DIG(Buf[16]) * 10 + DIG(Buf[17]);
+        zM := DIG(Buf[19]) * 10 + DIG(Buf[20]);
+        zY := DIG(Buf[22]) * 1000 + DIG(Buf[23]) * 100 + DIG(Buf[24]) * 10 + DIG(Buf[25]);
+        zValid := hh < 24 AND mi < 60 AND ss < 60 AND zD >= 1 AND zD <= 31 AND zM >= 1 AND zM <= 12;
+        zSec := INT_TO_DINT(hh) * 3600 + INT_TO_DINT(mi) * 60 + INT_TO_DINT(ss);
+      END_IF;
+      IF NOT zValid THEN Reason := 1; END_IF;
+
+    ELSIF Buf[3] = 'G' AND Buf[4] = 'G' AND Buf[5] = 'A' THEN
+      // потрібні лише поля 1 (час), 6 (якість), 7 (супутники)
+      nf := 0; fs[0] := 0;
+      FOR i := 0 TO star - 1 DO
+        IF Buf[i] = ',' AND nf < 8 THEN nf := nf + 1; fs[nf] := i + 1; END_IF;
+      END_FOR;
+      gValid := (nf >= 8) AND (fs[2] - fs[1] - 1 >= 6);
+      IF gValid THEN
+        FOR i := fs[1] TO fs[1] + 5 DO
+          IF NOT (Buf[i] >= '0' AND Buf[i] <= '9') THEN gValid := FALSE; END_IF;
+        END_FOR;
+      END_IF;
+      IF gValid THEN
+        p := fs[1];
+        gSec := INT_TO_DINT(DIG(Buf[p]) * 10 + DIG(Buf[p + 1])) * 3600
+              + INT_TO_DINT(DIG(Buf[p + 2]) * 10 + DIG(Buf[p + 3])) * 60
+              + INT_TO_DINT(DIG(Buf[p + 4]) * 10 + DIG(Buf[p + 5]));
+        // поле 6: якість (одна цифра)
+        gQ := 0;
+        IF fs[7] - fs[6] - 1 = 1 THEN
+          IF Buf[fs[6]] >= '0' AND Buf[fs[6]] <= '9' THEN gQ := DIG(Buf[fs[6]]); END_IF;
+        END_IF;
+        // поле 7: супутники (1–2 цифри)
+        gS := 0; L := fs[8] - fs[7] - 1;
+        IF L >= 1 AND L <= 2 THEN
+          FOR i := fs[7] TO fs[7] + L - 1 DO
+            IF Buf[i] >= '0' AND Buf[i] <= '9' THEN gS := gS * 10 + DIG(Buf[i]); END_IF;
+          END_FOR;
+        END_IF;
+        Quality := gQ; Sats := gS;
+      ELSE
+        Reason := 1;
+      END_IF;
+    END_IF;
+
+    IF zValid AND gValid AND (zSec = gSec) AND (zSec <> lastPair) THEN
+      lastPair := zSec; tLast := tNow;
+      good := TRUE; Suspect := FALSE;
+
+      IF gQ < 1 OR gS < MinSats THEN good := FALSE; Reason := 2; END_IF;
+
+      IF good AND prevSec >= 0 THEN
+        d := (zSec - prevSec + 86400) MOD 86400;
+        IF d < 1 OR d > 2 THEN good := FALSE; Reason := 3; END_IF;
+      END_IF;
+      prevSec := zSec;
+
+      IF good AND (zSec >= 600) AND (zSec <= 85800)
+         AND (zY <> CtrlYear OR zM <> CtrlMonth OR zD <> CtrlDay) THEN
+        good := FALSE; Reason := 4;
+      END_IF;
+
+      Diff := zSec - CtrlSec;
+      IF Diff > 43200 THEN Diff := Diff - 86400;
+      ELSIF Diff < -43200 THEN Diff := Diff + 86400;
+      END_IF;
+
+      IF good THEN
+        IF OkCnt < 32767 THEN OkCnt := OkCnt + 1; END_IF;
+        Reason := 0; NewOK := TRUE;
+        Year := zY; Month := zM; Day := zD; SecOfDay := zSec;
+      ELSE
+        OkCnt := 0;
+      END_IF;
+      GpsOK := OkCnt >= NeedOK;
+
+      IF GpsOK AND ABS(Diff) > MaxJump THEN Suspect := TRUE; Reason := 5; END_IF;
+
+      CorrNow := GpsOK AND NOT Suspect AND (ABS(Diff) >= 1) AND (ABS(Diff) <= MaxJump)
+                 AND ((zSec MOD 60) = 45);
+    END_IF;
+  END_IF;
+
+  IF TIME_TO_DINT(tNow - tLast) > StaleMs THEN
+    Stale := TRUE; GpsOK := FALSE; OkCnt := 0; Reason := 6;
+  ELSE
+    Stale := FALSE;
+  END_IF;
+END_FUNCTION_BLOCK
