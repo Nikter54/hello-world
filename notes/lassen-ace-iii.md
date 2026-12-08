@@ -205,3 +205,4 @@ PDF: https://xdevs.com/doc/Trimble/Manuals/Old%20Manuals/Ace%20_III.pdf
 - 18:12: теги DB36 виведено в Індел (Reason 6, Stale 1, Quality/Sats 0) — приймач на стенді за ~4 год сам не відновився → холодний старт.
   Додано у FB (повна версія) виходи для історії: RawYear, RawSec (з ZDA, навіть відкинутого), GgaSec, CorrCnt, LastCorr.
   Рекомендовано в історію Індела: Reason, GpsOK, Stale, Quality, Sats, Diff, BadCnt, RawYear, RawSec, GgaSec, CorrCnt, LastCorr + час контролера.
+- Адреси DB36 (розрахунок вручну, перевірити після перестворення): нові виходи додано в кінець VAR_OUTPUT → старі не зсуваються: GpsOK 42.0, Stale 42.1, Reason DBW44, Diff DBD58, Quality DBW62, Sats DBW64, OkCnt DBW74, BadCnt DBD76; нові: BadStage DBW80, BadLen DBW82, RawYear DBW84, RawSec DBD86, GgaSec DBD90, CorrCnt DBD94, LastCorr DBD98.
