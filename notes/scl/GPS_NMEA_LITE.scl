@@ -140,6 +140,7 @@ BEGIN
           END_FOR;
         END_IF;
         Quality := gQ; Sats := gS;
+        IF gQ < 1 THEN Reason := 2; END_IF;          // немає фіксу (видно і без пари)
       ELSE
         Reason := 1;
       END_IF;
@@ -183,6 +184,8 @@ BEGIN
     END_IF;
   END_IF;
 
+  // після рестарту CPU TIME_TCK починається з 0, а tLast у DB лишається старим
+  IF TIME_TO_DINT(tNow - tLast) < 0 THEN tLast := tNow; END_IF;
   IF TIME_TO_DINT(tNow - tLast) > StaleMs THEN
     Stale := TRUE; GpsOK := FALSE; OkCnt := 0; Reason := 6;
   ELSE

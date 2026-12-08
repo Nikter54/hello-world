@@ -197,6 +197,7 @@ BEGIN
         ELSE dd := DINT_TO_REAL(TRUNC(v / 100.0)); gLon := dd * 60.0 + (v - dd * 100.0);
         END_IF;
         Quality := gQ; Sats := gS; HDOP := gH;
+        IF gQ < 1 THEN Reason := 2; END_IF;          // немає фіксу (видно і без пари)
       ELSE
         Reason := 1; BadCnt := BadCnt + 1; rej := 3;
       END_IF;
@@ -263,6 +264,8 @@ BEGIN
   END_IF;
 
   // ---- немає правильних пар ----
+  // після рестарту CPU TIME_TCK починається з 0, а tLast у DB лишається старим
+  IF TIME_TO_DINT(tNow - tLast) < 0 THEN tLast := tNow; END_IF;
   IF TIME_TO_DINT(tNow - tLast) > StaleMs THEN
     Stale := TRUE; GpsOK := FALSE; OkCnt := 0; Reason := 6;
   ELSE
