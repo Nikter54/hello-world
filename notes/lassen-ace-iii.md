@@ -176,3 +176,8 @@ PDF: https://xdevs.com/doc/Trimble/Manuals/Old%20Manuals/Ace%20_III.pdf
 - 2026-12-07: при завантаженні — не вистачає пам'яті CPU. Варіанти: опції компілятора SCL (без debug info, без контролю меж масивів, без OK flag); видалити з CPU невикористані FC10/FC11; полегшена версія FB — notes/scl/GPS_NMEA_LITE.scl (без REAL, координат, HDOP, NMEA_REAL, копії буфера).
 - Module Information → Performance Data: FC — 128, FB — 128, DB — 127 (номери, ймовірно, 0–127; макс. довжина блоку 16420 байт). FC201–204 і FB201 поза діапазоном → перенумерувати: DIG FC21, HEXV FC22, NMEA_REAL FC23, GPS_GLUE FC24, GPS_NMEA FB10, GPS_NMEA_DB DB36 (тип FB10). Статус CPU — Error: подивитися Diagnostic Buffer.
 - Memory: робоча пам'ять 32 768 Б, вільно 1 956 Б (94 % зайнято); завантажувальна 65 536 Б, вільно 22 734 Б. Пам'яті справді обмаль → полегшена версія + видалення невикористаних блоків (FC10, FC11, інші — за Reference Data) + Compress.
+- Reference Data (Program structure, 08.12) + список блоків (розмір у робочій пам'яті):
+  Нові: FB21 GPS_NMEA 5306, FC21 DIG 62, FC22 HEXV 216, FC23 NMEA_REAL 496, FC24 GPS_GLUE 472, FC35 SB_DT_TM 1516 (+DB36) ≈ 8,1 КБ; вільно 1956 Б.
+  Ніким не викликаються: FC72 G7_STD_3 (S7-GRAPH, 10 026 — GRAPH-блоків у проєкті немає), FC16/FC18/FC86 (по 1512, копії IEC), FC84 D_TOD_DT 672, FC14 GT_DT 336, FC17 242, FB301 STD_TIMER 1014 (приклад), офлайн-копія FB201 5306. Разом ≈ 16,8 КБ.
+  УВАГА: FC24 GPS_GLUE у структурі ніким не викликається — перевірити мережу 3 FC9.
+  DB55, DB66, DB81, DB82, DB110 без символів і викликів — не чіпати без перевірки (можуть читатися Інделом).
