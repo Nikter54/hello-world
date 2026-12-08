@@ -101,6 +101,11 @@ VAR_OUTPUT
   BadCnt     : DINT;
   BadStage   : INT;           // діагностика: 1 '$'/'*'/сума, 2 формат ZDA, 3 формат GGA, 4 невідомий рядок
   BadLen     : INT;           // LEN відкинутого кадру
+  RawYear    : INT;           // рік з останнього ZDA (навіть відкинутого) — видно «2028»
+  RawSec     : DINT;          // час з останнього ZDA, с від півночі UTC
+  GgaSec     : DINT;          // час з останнього GGA (застигає без фіксу)
+  CorrCnt    : DINT;          // скільки разів виконано корекцію
+  LastCorr   : DINT;          // Diff у момент останньої корекції, с
 END_VAR
 VAR
   i : INT; n : INT; star : INT; nf : INT;
@@ -162,6 +167,7 @@ BEGIN
         zY := DIG(Buf[22]) * 1000 + DIG(Buf[23]) * 100 + DIG(Buf[24]) * 10 + DIG(Buf[25]);
         zValid := hh < 24 AND mi < 60 AND ss < 60 AND zD >= 1 AND zD <= 31 AND zM >= 1 AND zM <= 12;
         zSec := INT_TO_DINT(hh) * 3600 + INT_TO_DINT(mi) * 60 + INT_TO_DINT(ss);
+        RawYear := zY; RawSec := zSec;
       END_IF;
       IF NOT zValid THEN Reason := 1; BadCnt := BadCnt + 1; rej := 2; END_IF;
 
@@ -196,7 +202,7 @@ BEGIN
         IF v < 0.0 THEN gLon := -1.0;
         ELSE dd := DINT_TO_REAL(TRUNC(v / 100.0)); gLon := dd * 60.0 + (v - dd * 100.0);
         END_IF;
-        Quality := gQ; Sats := gS; HDOP := gH;
+        Quality := gQ; Sats := gS; HDOP := gH; GgaSec := gSec;
         IF gQ < 1 THEN Reason := 2; END_IF;          // немає фіксу (видно і без пари)
       ELSE
         Reason := 1; BadCnt := BadCnt + 1; rej := 3;
@@ -260,6 +266,7 @@ BEGIN
       // корекція раз на хвилину, коли GPS-секунда = 45
       CorrNow := GpsOK AND NOT Suspect AND (ABS(Diff) >= 1) AND (ABS(Diff) <= MaxJump)
                  AND ((zSec MOD 60) = 45);
+      IF CorrNow THEN CorrCnt := CorrCnt + 1; LastCorr := Diff; END_IF;
     END_IF;
   END_IF;
 
