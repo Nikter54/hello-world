@@ -179,7 +179,7 @@ BEGIN
 
       IF GpsOK AND ABS(Diff) > MaxJump THEN Suspect := TRUE; Reason := 5; END_IF;
 
-      CorrNow := GpsOK AND NOT Suspect AND (ABS(Diff) >= 1) AND (ABS(Diff) <= MaxJump)
+      CorrNow := GpsOK AND NOT Suspect AND (ABS(Diff) >= 2) AND (ABS(Diff) <= MaxJump)
                  AND ((zSec MOD 60) = 45);
     END_IF;
   END_IF;

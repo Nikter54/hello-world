@@ -278,7 +278,7 @@ BEGIN
       IF GpsOK AND ABS(Diff) > MaxJump THEN Suspect := TRUE; Reason := 5; END_IF;
 
       // корекція раз на хвилину, коли GPS-секунда = 45
-      CorrNow := GpsOK AND NOT Suspect AND (ABS(Diff) >= 1) AND (ABS(Diff) <= MaxJump)
+      CorrNow := GpsOK AND NOT Suspect AND (ABS(Diff) >= 2) AND (ABS(Diff) <= MaxJump)
                  AND ((zSec MOD 60) = 45);
       // примусова синхронізація оператором: потрібні лише пара і фікс
       IF CmdSync AND gQ >= 1 AND gS >= MinSats AND gH >= 0.0 AND gH <= MaxHDOP THEN
