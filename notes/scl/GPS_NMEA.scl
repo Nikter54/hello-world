@@ -70,7 +70,7 @@ VAR_INPUT
   CtrlSec  : DINT;            // час контролера в UTC, с від півночі
   MinSats  : INT  := 3;       // мін. супутників
   MaxHDOP  : REAL := 6.0;     // макс. HDOP
-  MaxJump  : DINT := 10;      // макс. розходження для автокорекції, с
+  MaxJump  : DINT := 60;      // макс. розходження для автокорекції, с
   NeedOK   : INT  := 30;      // правильних пар поспіль до довіри
   RefLat   : REAL := 0.0;     // еталон, хвилини: дд*60+мм.ммм (0 = не перевіряти)
   RefLon   : REAL := 0.0;
@@ -106,6 +106,15 @@ VAR_OUTPUT
   GgaSec     : DINT;          // час з останнього GGA (застигає без фіксу)
   CorrCnt    : DINT;          // скільки разів виконано корекцію
   LastCorr   : DINT;          // Diff у момент останньої корекції, с
+  // ---- команди оператора (Індел пише 1, блок сам скидає в 0) ----
+  CmdSync    : BOOL;          // примусова синхронізація: при першій парі з фіксом,
+                              //   без перевірок дати і стрибка — на відповідальність оператора
+  CmdRef     : BOOL;          // зафіксувати поточні координати як еталон (середнє з 30 пар)
+  CmdRefOff  : BOOL;          // скинути зафіксований еталон (знову діють RefLat/RefLon)
+  RefSet     : BOOL;          // стан: еталон зафіксовано командою CmdRef
+  RefLatAct  : REAL;          // еталон, що діє зараз (хвилини), 0 = перевірка вимкнена
+  RefLonAct  : REAL;
+  RefN       : INT;           // скільки пар уже набрано для еталону (0..30)
 END_VAR
 VAR
   i : INT; n : INT; star : INT; nf : INT;
@@ -121,11 +130,16 @@ VAR
   tNow : TIME; tLast : TIME; first : BOOL := TRUE;
   d : DINT; dLat : REAL; dLon : REAL;
   rej : INT;
+  refLatS : REAL; refLonS : REAL; sumLat : REAL; sumLon : REAL; eLat : REAL; eLon : REAL;
   BadTxt : ARRAY[0..39] OF CHAR;   // діагностика: початок відкинутого кадру
 END_VAR
 
 BEGIN
   CorrNow := FALSE; NewOK := FALSE;
+  IF CmdRefOff THEN refLatS := 0.0; refLonS := 0.0; CmdRefOff := FALSE; END_IF;
+  IF refLatS > 0.0 THEN eLat := refLatS; eLon := refLonS; ELSE eLat := RefLat; eLon := RefLon; END_IF;
+  RefSet := refLatS > 0.0; RefLatAct := eLat; RefLonAct := eLon;
+  IF NOT CmdRef THEN RefN := 0; sumLat := 0.0; sumLon := 0.0; END_IF;
   tNow := TIME_TCK();
   IF first THEN tLast := tNow; first := FALSE; END_IF;
 
@@ -236,12 +250,12 @@ BEGIN
         good := FALSE; Reason := 4;                         // чужа дата (напр. 2028)
       END_IF;
 
-      IF good AND RefLat > 0.0 THEN
+      IF good AND eLat > 0.0 THEN
         IF gLat < 0.0 OR gLon < 0.0 THEN
           good := FALSE; Reason := 7; Suspect := TRUE;
         ELSE
-          dLat := (gLat - RefLat) * 1852.0;
-          dLon := (gLon - RefLon) * 1852.0 * COS(gLat / 60.0 * 0.0174533);
+          dLat := (gLat - eLat) * 1852.0;
+          dLon := (gLon - eLon) * 1852.0 * COS(gLat / 60.0 * 0.0174533);
           DevM := SQRT(dLat * dLat + dLon * dLon);
           IF DevM > MaxDevM THEN good := FALSE; Reason := 7; Suspect := TRUE; END_IF;
         END_IF;
@@ -266,7 +280,21 @@ BEGIN
       // корекція раз на хвилину, коли GPS-секунда = 45
       CorrNow := GpsOK AND NOT Suspect AND (ABS(Diff) >= 1) AND (ABS(Diff) <= MaxJump)
                  AND ((zSec MOD 60) = 45);
+      // примусова синхронізація оператором: потрібні лише пара і фікс
+      IF CmdSync AND gQ >= 1 AND gS >= MinSats AND gH >= 0.0 AND gH <= MaxHDOP THEN
+        Year := zY; Month := zM; Day := zD; SecOfDay := zSec;
+        NewOK := TRUE; CorrNow := TRUE; CmdSync := FALSE;
+      END_IF;
       IF CorrNow THEN CorrCnt := CorrCnt + 1; LastCorr := Diff; END_IF;
+
+      // фіксація еталону координат: середнє з 30 пар із фіксом (≥4 супутники)
+      IF CmdRef AND gQ >= 1 AND gS >= 4 AND gLat > 0.0 AND gLon > 0.0 THEN
+        sumLat := sumLat + gLat; sumLon := sumLon + gLon; RefN := RefN + 1;
+        IF RefN >= 30 THEN
+          refLatS := sumLat / 30.0; refLonS := sumLon / 30.0;
+          CmdRef := FALSE; RefN := 0; sumLat := 0.0; sumLon := 0.0;
+        END_IF;
+      END_IF;
     END_IF;
   END_IF;
 
